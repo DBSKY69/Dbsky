@@ -1,0 +1,63 @@
+# app.py
+from fastapi import FastAPI, BackgroundTasks
+from fastapi.responses import HTMLResponse
+import yfinance as yf
+import smtplib
+from email.message import EmailMessage
+import uvicorn
+
+app = FastAPI()
+
+alerts = {
+    "NOVOb.CO": 450.0,
+    "SAP.DE": 280.0,
+    "MUV2.DE": 550.0,
+    "BNP.PA": 75.0,
+    "RHMG.DE": 260.0,
+    "ENR.MI": 25.0,
+    "DBK.DE": 28.0
+}
+
+EMAIL_FROM = "twoj.email@gmail.com"
+EMAIL_PASSWORD = "twojehaslo_app"
+EMAIL_TO = "twoj.email@gmail.com"
+
+alert_sent = {ticker: False for ticker in alerts}
+
+def send_email(subject, body):
+    msg = EmailMessage()
+    msg["From"] = EMAIL_FROM
+    msg["To"] = EMAIL_TO
+    msg["Subject"] = subject
+    msg.set_content(body)
+    with smtplib.SMTP_SSL('smtp.gmail.com', 465) as smtp:
+        smtp.login(EMAIL_FROM, EMAIL_PASSWORD)
+        smtp.send_message(msg)
+
+def check_prices():
+    out = {}
+    for ticker, threshold in alerts.items():
+        stock = yf.Ticker(ticker)
+        data = stock.history(period="1d", interval="1m")
+        if data.empty: continue
+        price = data['Close'].iloc[-1]
+        status = ""
+        if price <= threshold and not alert_sent[ticker]:
+            status = f"ALERT: {ticker} reached {price:.2f} <= {threshold}"
+            send_email(f"Alert {ticker}", status)
+            alert_sent[ticker] = True
+        out[ticker] = {"price": price, "threshold": threshold, "status": status}
+    return out
+
+@app.get("/", response_class=HTMLResponse)
+def homepage(background_tasks: BackgroundTasks):
+    background_tasks.add_task(check_prices)
+    out = check_prices()
+    html = "<h1>Ceny akcji i alerty</h1><table border='1'><tr><th>Ticker</th><th>Cena</th><th>Alert</th><th>Status</th></tr>"
+    for t, v in out.items():
+        html += f"<tr><td>{t}</td><td>{v['price']:.2f}</td><td>{v['threshold']:.2f}</td><td>{v['status']}</td></tr>"
+    html += "</table><p>Aplikacja odświeża się co 1 minutę.</p>"
+    return html
+
+if __name__=="__main__":
+    uvicorn.run(app, host="0.0.0.0", port=8000)
